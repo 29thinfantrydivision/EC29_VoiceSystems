@@ -8,7 +8,7 @@ PROD              TEST
 none
 
 other dependencies
-none
+595F2BF2F44836FB  RHS - Status Quo
 
 base game
 58D0FB3206B6F859  Arma Reforger
