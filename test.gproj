@@ -3,6 +3,7 @@ GameProject {
  GUID "481849A4E0D88BEA"
  TITLE "29th Voice Systems Test"
  Dependencies {
+  "595F2BF2F44836FB"
   "58D0FB3206B6F859"
  }
  Configurations {
