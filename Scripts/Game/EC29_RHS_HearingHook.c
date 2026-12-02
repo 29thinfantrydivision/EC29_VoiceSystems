@@ -1,65 +1,17 @@
-//! RHS Status Quo's hearing model is switched off (HQ decision): no tinnitus and no loss of volume,
-//! with or without hearing protection worn. Needs RHS Status Quo loaded (addon.gproj dependency
-//! 595F2BF2F44836FB).
+//! RHS Status Quo's hearing model is switched off (HQ decision): no ringing, no muffled hearing and
+//! no volume change from worn hearing protection. It kept rewriting the SFX master bus the earplugs
+//! own. Vanilla tinnitus follows each player's audio setting again (RHS no longer holds it off).
+//! Needs RHS Status Quo 0.17 or later loaded (addon.gproj dependency 595F2BF2F44836FB); earlier
+//! versions have no RHS_HearingManager and this file would not compile.
 modded class RHS_HearingManager
 {
 	//------------------------------------------------------------------------------------------------
-	//! Replaces the RHS per-frame update, which is the one place every hearing effect is decided.
-	//! Kept from RHS: the clock and the worn-protection refresh (the level UI reads them) and the
-	//! dynamic range of powered protection. Removed: noise exposure, the ringing tone, the muffled
-	//! hearing ramp, passive attenuation and the limiter. The vanilla explosion tinnitus is held off
-	//! in both cases; RHS itself only did that while protection was worn.
-	override protected void Update()
+	//! RHS creates its one manager here, for the local player, each time the controlled entity
+	//! changes; Start is the only place it is created. With no instance nothing in the model runs:
+	//! no per-frame update, no audio writes, and ReportShot, the protection HUD and the level actions
+	//! all stop at their null checks. The level actions and the cycle keybind stay visible but do
+	//! nothing (accepted 2026-12-02).
+	override static void Start()
 	{
-		int tick = System.GetTickCount();
-		float timeSlice = Math.Clamp((tick - m_iLastTick) * 0.001, 0, 0.25);
-		m_iLastTick = tick;
-		m_fTime += timeSlice;
-
-		m_fRefreshTimer -= timeSlice;
-		if (m_fRefreshTimer <= 0)
-		{
-			m_fRefreshTimer = 0.5;
-			RefreshProtection();
-		}
-
-		// Shots and blasts are still reported to RHS; nothing is done with them.
-		m_aPendingTimes.Clear();
-		m_aPendingLevels.Clear();
-		m_fPeakDb = 0;
-		m_fExposure = 0;
-		m_fLimiterGain = 1;
-		m_fMuffle = 0;
-		m_fMuffleTarget = 0;
-
-		SuppressTinnitus(true);
-
-		RHS_HearingProtectionComponentClass data;
-		if (m_Protection && m_Protection.GetLevel() > 0)
-			data = m_Protection.GetData();
-
-		if (data)
-			OverrideDynamicRange(true, data.GetDynamicRange());
-		else
-			OverrideDynamicRange(false, 0);
-
-		ApplyVolume(1);
-	}
-
-	//------------------------------------------------------------------------------------------------
-	//! Backup for the above. Every RHS write to the SFX master bus goes through here; if one ever
-	//! lands (the destructor restoring 1, or a future RHS path), the earplugs take the value and
-	//! re-apply the plug factor in the same call, so the bus never holds an un-plugged value.
-	override protected void ApplyVolume(float volume)
-	{
-		// super is cache-gated: it only writes the bus when its applied value changes.
-		float before = m_fAppliedVolume;
-		super.ApplyVolume(volume);
-		if (m_fAppliedVolume == before)
-			return;
-
-		EC29_Earplugs_System earplugs = EC29_Earplugs_System.Instance;
-		if (earplugs)
-			earplugs.OnExternalSFXWrite(volume);
 	}
 }
