@@ -14,7 +14,6 @@ class EC29_Earplugs_System extends WorldSystem
 	// which would silently undo the plugged level. Nothing polls the bus. Each known writer is
 	// hooked at its one write point and reports the value through OnExternalSFXWrite, which takes
 	// it as the new "open" level and re-applies the plug factor in the same call:
-	//   RHS Status Quo hearing model   EC29_RHS_HearingHook.c   (RHS_HearingManager.ApplyVolume)
 	//   vanilla deploy menu            EC29_SFXBusHooks.c       (SCR_DeployMenuBase.MuteSounds)
 	//   vanilla loading screen         EC29_SFXBusHooks.c       (ArmaReforgerLoadingAnim.EnableSounds)
 	// A writer with no hook (another mod, a scenario framework volume action) is picked up at the
@@ -77,9 +76,9 @@ class EC29_Earplugs_System extends WorldSystem
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! A hooked writer reports that it has just put this value on the SFX bus (RHS hearing model,
-	//! deploy menu, loading screen). Take it as the open level and, while plugged, re-attenuate it
-	//! in the same call so the bus never holds an un-plugged value.
+	//! A hooked writer reports that it has just put this value on the SFX bus (deploy menu, loading
+	//! screen). Take it as the open level and, while plugged, re-attenuate it in the same call so
+	//! the bus never holds an un-plugged value.
 	void OnExternalSFXWrite(float volume)
 	{
 		m_fBaseVolume = volume;
@@ -181,8 +180,8 @@ class EC29_Earplugs_System extends WorldSystem
 
 		bMuted = !bMuted;
 
-		// Plug/unplug relative to the inferred open level, so unplugging mid-RHS-muffle hands the bus
-		// back at whatever the other writer last wanted rather than slamming it to the slider value.
+		// Plug/unplug relative to the inferred open level, so unplugging while another writer holds
+		// the bus low hands it back at that writer's level rather than slamming it to the slider.
 		float targetVolume = m_fBaseVolume;
 		if (bMuted)
 			targetVolume = m_fBaseVolume * m_fPlugFactor;
