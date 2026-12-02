@@ -1,17 +1,50 @@
-//! RHS Status Quo's hearing model is switched off (HQ decision): no ringing, no muffled hearing and
-//! no volume change from worn hearing protection. It kept rewriting the SFX master bus the earplugs
-//! own. Vanilla tinnitus follows each player's audio setting again (RHS no longer holds it off).
-//! Needs RHS Status Quo 0.17 or later loaded (addon.gproj dependency 595F2BF2F44836FB); earlier
-//! versions have no RHS_HearingManager and this file would not compile.
+//! RHS Status Quo's hearing model is switched off (HQ decision); it kept rewriting the SFX bus the
+//! earplugs own. Needs RHS Status Quo 0.17+ (dependency 595F2BF2F44836FB), which adds the classes.
 modded class RHS_HearingManager
 {
 	//------------------------------------------------------------------------------------------------
-	//! RHS creates its one manager here, for the local player, each time the controlled entity
-	//! changes; Start is the only place it is created. With no instance nothing in the model runs:
-	//! no per-frame update, no audio writes, and ReportShot, the protection HUD and the level actions
-	//! all stop at their null checks. The level actions and the cycle keybind stay visible but do
-	//! nothing (accepted 2026-12-02).
+	//! The only place RHS creates the manager. With none, nothing in the model runs or writes audio,
+	//! and every RHS caller stops at its null check. Vanilla tinnitus follows the player's setting.
 	override static void Start()
 	{
+	}
+}
+
+//! The hearing-protection level entries on worn headsets: hidden from the action and radial menus.
+modded class RHS_HearingProtectionSetLevelAction
+{
+	//------------------------------------------------------------------------------------------------
+	override bool IsIgnoreInRadial()
+	{
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override bool CanBeShownScript(IEntity user)
+	{
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override bool CanBePerformedScript(IEntity user)
+	{
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override protected void PerformActionInternal(SCR_InventoryStorageManagerComponent manager, IEntity pOwnerEntity, IEntity pUserEntity)
+	{
+	}
+}
+
+//! Gates the "Cycle hearing protection" control hint: treated as no hearing protection ever worn.
+//! Config class: the attribute is repeated on the modded class, as shipped condition mods do.
+[BaseContainerProps()]
+modded class RHS_CharacterHasHearingProtectionCondition
+{
+	//------------------------------------------------------------------------------------------------
+	override bool IsAvailable(notnull SCR_AvailableActionsConditionData data)
+	{
+		return GetReturnResult(false);
 	}
 }
