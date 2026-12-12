@@ -4,7 +4,7 @@ modded class RHS_HearingManager
 {
 	//------------------------------------------------------------------------------------------------
 	//! The only place RHS creates the manager. With none, nothing in the model runs or writes audio,
-	//! and every RHS caller stops at its null check. Vanilla tinnitus follows the player's setting.
+	//! and every RHS caller stops at its null check. Vanilla tinnitus is off in EC29_TinnitusOff.c.
 	override static void Start()
 	{
 	}

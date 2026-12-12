@@ -5,6 +5,11 @@ modded class SCR_AudioSettingsSubMenu
 	{
 		super.OnTabCreate(menuRoot, buttonsLayout, index);
 
+		// Tinnitus is forced off (EC29_TinnitusOff.c): the vanilla checkbox would do nothing.
+		Widget tinnitusWidget = m_wRoot.FindAnyWidget("EnableTinnitus");
+		if (tinnitusWidget)
+			tinnitusWidget.SetVisible(false);
+
 		if (!m_wScroll)
 		{
 			Print("[EC29] Audio tab: settings scroll widget missing - EC29 entries skipped", LogLevel.WARNING);
