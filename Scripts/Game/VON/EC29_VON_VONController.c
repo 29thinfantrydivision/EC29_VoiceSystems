@@ -89,6 +89,14 @@ modded class SCR_VONController
         // replicated VoN state for nothing - pointless at best, confusing telemetry at worst.
         if (EC29_SpectatorVonService.EC29_ShouldBlockVanillaVonActions())
             return;
+
+        // Unconscious players are pinned to whisper (see OnLifeStateChanged).
+        if (EC29_IsIncapacitatedVoice())
+        {
+            EC29_PlayErrorBeep();
+            return;
+        }
+
         // The mode lives on the STOCK component, not on whichever tier is transmitting.
         SCR_VoNComponent stock = EC29_LocalStockVoN();
         if (!stock)
@@ -164,7 +172,7 @@ modded class SCR_VONController
         if (!ChimeraCharacter.Cast(owner) || EC29_VoiceTiers.StockVoN(owner) != comp)
             return comp;
 
-        SCR_VoNComponent tier = EC29_VoiceTiers.FindTier(owner, comp.EC29_GetVoiceRange());
+        SCR_VoNComponent tier = EC29_VoiceTiers.FindTier(owner, EC29_EffectiveVoiceMode(comp.EC29_GetVoiceRange()));
         if (!tier)
         {
             // A character prefab outside EC29's Character_Base override: no tiers, so the stock
@@ -192,6 +200,13 @@ modded class SCR_VONController
     {
         if (EC29_SpectatorVonService.EC29_ShouldBlockVanillaVonActions())
             return;
+
+        // An open editor owns the transmit component (vanilla OnControlledEntityChanged skips the
+        // same swap); closing it goes through SetVONComponent, which resolves the tier then.
+        if (m_VONComp && m_VONComp.IsLocalActiveEditor())
+            return;
+
+        mode = EC29_EffectiveVoiceMode(mode);
 
         PlayerController pc = GetGame().GetPlayerController();
         if (!pc)
@@ -246,6 +261,64 @@ modded class SCR_VONController
         SCR_VoNComponent stock = EC29_VoiceTiers.StockVoN(to);
         if (stock)
             EC29_ApplyVoiceTier(stock.EC29_GetVoiceRange());
+    }
+
+    //! Unconscious players whisper, never radio (owner ruling 2026-12-16). Only where the game
+    //! mode permits unconscious VON (Game Master, Conflict, Plain prefabs do); otherwise vanilla
+    //! keeps them muted. Vanilla's ActivateVON already refuses non-direct transmits while
+    //! incapacitated. No restore on waking. Docs/DirectSpeechTiers.md has the behaviour.
+    override protected void OnLifeStateChanged(ECharacterLifeState previousLifeState, ECharacterLifeState newLifeState)
+    {
+        super.OnLifeStateChanged(previousLifeState, newLifeState);
+
+        // Muted (setting off) or not incapacitated: vanilla's handling stands.
+        if (newLifeState != ECharacterLifeState.INCAPACITATED || m_bIsUnconscious)
+            return;
+
+        EC29_ForceWhisper();
+    }
+
+    //! True while the controlled character is unconscious (vanilla keeps m_eLifeState in step with
+    //! the controlled character, seeded on every body change).
+    protected bool EC29_IsIncapacitatedVoice()
+    {
+        return m_eLifeState == ECharacterLifeState.INCAPACITATED;
+    }
+
+    //! The mode a transmit tier is picked for: whisper while unconscious, whatever was asked
+    //! otherwise. Applied at both tier choke points, so a stale replicated mode (the server
+    //! round trip after EC29_ForceWhisper) can never put an unconscious player back on a louder
+    //! tier.
+    protected EC29_EVoiceRange EC29_EffectiveVoiceMode(EC29_EVoiceRange mode)
+    {
+        if (EC29_IsIncapacitatedVoice())
+            return EC29_EVoiceRange.WHISPER;
+
+        return mode;
+    }
+
+    //! Stops whatever is keyed, drops a deferred F3 choice, moves transmission to the whisper tier
+    //! and replicates whisper as the player's mode.
+    protected void EC29_ForceWhisper()
+    {
+        m_iEC29_PendingTier = -1;
+
+        if (m_bIsToggledDirect)
+            SetVONProximityToggle(false);
+
+        if (m_bIsActive)
+            DeactivateVON();
+
+        // Sent even when the local mode already reads whisper: an F3 request may still be in
+        // flight, and the server ignores an unchanged value.
+        SCR_VoNComponent stock = EC29_LocalStockVoN();
+        if (stock)
+            stock.EC29_RequestSetVoiceRange(EC29_EVoiceRange.WHISPER);
+
+        EC29_ApplyVoiceTier(EC29_EVoiceRange.WHISPER);
+
+        if (EC29_Debug.VERBOSE)
+            Print("[EC29-DBG][VONCtrl] incapacitated - radio refused, voice pinned to whisper", LogLevel.NORMAL);
     }
 
     override void OnPostInit(IEntity owner)
@@ -307,6 +380,12 @@ modded class SCR_VONController
     override protected bool ActivateVON(notnull SCR_VONEntry entry, EVONTransmitType transmitType = EVONTransmitType.NONE)
     {
         bool radioKey = SCR_VONEntryRadio.Cast(entry) && transmitType != EVONTransmitType.DIRECT && !EC29_CoexistenceGuard.ShouldYieldRadio();
+
+        // Vanilla refuses every non-direct transmit while incapacitated too; refusing first keeps
+        // an unconscious player's radio presses from spending rate tokens or sounding the deny tone.
+        if (radioKey && EC29_IsIncapacitatedVoice())
+            return false;
+
         if (radioKey && EC29_IsKeySpamLocked())
         {
             EC29_PlayErrorBeep();
@@ -723,7 +802,7 @@ modded class SCR_VONController
         float altValue = inputMgr.GetActionValue("EC29_AlternateChannel");
         if (altValue > 0 && !m_bAlternatePTTActive)
         {
-            if (!EC29_SpectatorVonService.EC29_ShouldBlockVanillaVonActions())
+            if (!EC29_SpectatorVonService.EC29_ShouldBlockVanillaVonActions() && !EC29_IsIncapacitatedVoice())
                 OnAlternatePTTStart();
         }
         else if (altValue <= 0 && m_bAlternatePTTActive)

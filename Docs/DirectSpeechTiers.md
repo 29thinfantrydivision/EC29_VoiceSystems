@@ -19,7 +19,7 @@ had already proven it in the field.
 | Piece | Where | Role |
 |---|---|---|
 | `SCR_VoNComponent_EC29Whisper/Normal/Yell` | `Scripts/Game/VON/EC29_VoiceTiers.c` | Empty subclasses of `SCR_VoNComponent`, one per mode. Named so they sort **after** the stock component (a strict prefix), which keeps the stock one the ear. |
-| `EC29_VonWhisper/Normal/Yell.acp` | `Sounds/VON/` | Copies of the EC29 `von.acp` graph. Only `AmplitudeClass 23571` (the node `Shader Direct` feeds) differs: whisper 2/6 m, normal 15/20 m, yell 50/80 m. The yell ACP also puts `volume_dB 6` on `VON_DIRECT`. |
+| `EC29_VonWhisper/Normal/Yell.acp` | `Sounds/VON/` | Copies of the EC29 `von.acp` graph. Only `AmplitudeClass 23571` (the node `Shader Direct` feeds) differs: whisper 3/3 m, normal 15/20 m, yell 50/80 m. The yell ACP also puts `volume_dB 6` on `VON_DIRECT`. |
 | `Character_Base.et` override | `Prefabs/Characters/Core/` | Adds the three components after the stock `SCR_VoNComponent`. |
 | `EC29_VoiceTiers` | `EC29_VoiceTiers.c` | `FindTier`, `StockVoN`, `OuterRange` and the script-side mirrors of the ACP ranges (used only for the visual gates). |
 | `SCR_VONController` (modded) | `EC29_VON_VONController.c` | `SetVONComponent` override resolves a character's stock component to the tier for its mode. `EC29_ApplyVoiceTier` switches tiers on F3. |
@@ -35,6 +35,12 @@ had already proven it in the field.
 - **Respawn, editor close, spectate exit**: every path that hands the controller a character
   component goes through `SetVONComponent`, so the tier substitution always applies. A fresh
   character starts on whisper (the mode enum's default).
+- **Unconscious (INCAPACITATED)**: where the game mode permits unconscious VON
+  (`m_bPermitUnconsciousVON`, on in the vanilla Game Master, Conflict and Plain prefabs), the
+  player can only whisper, and the radio is refused (vanilla's `ActivateVON` check; a radio
+  push-to-talk falls back to direct speech). Going down cuts any transmission, switches to
+  whisper and replicates it; F3 is refused while down. Waking up keeps whisper. Where the
+  setting is off, vanilla mutes the player entirely. DEAD stays fully muted (vanilla).
 - **Radio keyed while whispering**: the radio transmission goes out through the whisper tier,
   so the local "speaking aloud" side effect of a radio call is whisper-ranged too.
 - **Spectators** still hear every mode at full volume out to the manager ear's range. The
@@ -76,8 +82,8 @@ function-level detail.
 - **The bug this fixes:** every tier ACP still carried the spectator amplitude 200010 at 40/68 m,
   so whisper and normal were relayed to 68 m, and the listener's `von.acp` (inherited 40 m curve)
   made everyone audible to ~40 m. Tiers barely differed.
-- **Now:** 200010 in each tier ACP equals that tier's range (whisper 2/6, normal 15/20,
+- **Now:** 200010 in each tier ACP equals that tier's range (whisper 3/3, normal 15/20,
   yell 50/80), so the relay radius is the tier's range. `von.acp` 23571 is 15/80: full volume to
   15 m, fading to 80 m, so a yell is audible to its 80 m relay edge. Within its radius every tier
-  sounds the same; the tiers differ by how far they carry, with a hard edge at whisper 6 m and
+  sounds the same; the tiers differ by how far they carry, with a hard edge at whisper 3 m and
   normal 20 m.

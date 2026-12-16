@@ -81,12 +81,14 @@ class SCR_VoNComponent_EC29Yell : SCR_VoNComponent_EC29Tier
 class EC29_VoiceTiers
 {
 	//! Outer (silent) range per tier, metres - MIRRORS of the ACP amplitude nodes:
-	//!   EC29_VonWhisper.acp  innerRange 2  / outerRange 6
+	//!   EC29_VonWhisper.acp  innerRange 3  / outerRange 3
 	//!   EC29_VonNormal.acp   innerRange 15 / outerRange 20
 	//!   EC29_VonYell.acp     innerRange 50 / outerRange 80
 	//! Used only to gate visuals (nametag icon, overlay entry) so they stop where the audio
 	//! stops. Audio itself never reads these.
-	static const float WHISPER_OUTER_M = 6.0;
+	//! Whisper's inner == outer is deliberate: the runtime loader accepts it (Workbench's Audio
+	//! Editor refuses it when edited there - edit the .acp by hand).
+	static const float WHISPER_OUTER_M = 3.0;
 	static const float NORMAL_OUTER_M  = 20.0;
 	static const float YELL_OUTER_M    = 80.0;
 

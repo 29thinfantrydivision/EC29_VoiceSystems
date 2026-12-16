@@ -1061,8 +1061,8 @@ AudioClass {
    tl 0 -1072
    ctl 0 -21
    parent "{299E65568A14273A}Sounds/_SharedData/Configs/Amplitude/_SharedData/Amplitude_-45LUFS_to_-30LUFS_Character.conf"
-   innerRange 2
-   outerRange 6
+   innerRange 3
+   outerRange 3
   }
   AmplitudeClass "200010" : "{299E65568A14273A}Sounds/_SharedData/Configs/Amplitude/_SharedData/Amplitude_-45LUFS_to_-30LUFS_Character.conf" {
    id 200010
@@ -1070,8 +1070,8 @@ AudioClass {
    tl 0 -1000
    ctl 0 -21
    parent "{299E65568A14273A}Sounds/_SharedData/Configs/Amplitude/_SharedData/Amplitude_-45LUFS_to_-30LUFS_Character.conf"
-   innerRange 2
-   outerRange 6
+   innerRange 3
+   outerRange 3
   }
  }
  frequency {

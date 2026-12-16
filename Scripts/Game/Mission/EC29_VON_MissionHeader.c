@@ -1,6 +1,6 @@
 modded class SCR_MissionHeader
 {
-	[Attribute(desc: "EC29 VON overlay and nametag policy. Direct-speech ranges are fixed per transmit tier in the mod's ACPs (whisper 2/6 m, normal 15/20 m, yell 50/80 m) and are not mission-tunable.", category: "EC29_VON")]
+	[Attribute(desc: "EC29 VON overlay and nametag policy. Direct-speech ranges are fixed per transmit tier in the mod's ACPs (whisper 3 m, normal 15/20 m, yell 50/80 m) and are not mission-tunable.", category: "EC29_VON")]
 	ref EC29_VON_Settings m_EC29_VON_Settings;
 }
 

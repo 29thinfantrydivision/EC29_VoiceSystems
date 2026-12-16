@@ -7,7 +7,7 @@
 //! VON icon pop above their head.
 //!
 //! Without gating, an enemy whispering 30 m away (inaudible - the whisper tier's ACP stops at
-//! 6 m) would still show the icon, which leaks their position. We override OnReceivedVON and
+//! 3 m) would still show the icon, which leaks their position. We override OnReceivedVON and
 //! only let the state activation through when the speaker is inside the outer range of the
 //! tier they transmit on (EC29_VONSettingsComponent.IsAudibleForListener).
 //!
