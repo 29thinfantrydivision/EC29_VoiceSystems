@@ -5,5 +5,7 @@ SCR_BaseGameMode {
   }
   EC29_RFPropagationNetworkComponent "{684601EE43B5AC59}" {
   }
+  EC29_CorpseRadioCleanupComponent "{AFCA81DF0D4CA73D}" {
+  }
  }
 }
