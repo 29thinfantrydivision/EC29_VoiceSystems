@@ -298,9 +298,11 @@ modded class SCR_VONController
 
         // An open editor owns the transmit component (vanilla OnControlledEntityChanged skips the
         // same swap); closing it goes through SetVONComponent, which resolves the tier then.
-        // IsLocalActiveEditor alone misses the window between the editor taking the component and
-        // the server confirming the open: a swap there would take the voice back to the body.
-        if (m_VONComp && (m_VONComp.IsLocalActiveEditor() || !EC29_IsTransmittingFromBody()))
+        // Judged by the transmit component alone, never IsLocalActiveEditor: the editor's opened
+        // state lags the component swap by a server round trip plus its transition
+        // (SCR_EditorManagerEntity.Close hands the body back at once). Gating on it would block
+        // the swap to the body tier right after closing, and the voice would stay on the old range.
+        if (m_VONComp && !EC29_IsTransmittingFromBody())
             return;
 
         mode = EC29_EffectiveVoiceMode(mode);

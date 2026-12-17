@@ -129,10 +129,9 @@ modded class SCR_VonDisplay
 		{
 			TransmissionData data = m_aTransmissionMap.Get(playerId);
 
-			// Labels are re-decided every packet, because what they depend on moves mid-entry without
-			// vanilla refreshing anything. Only entries vanilla kept active this packet: a filtered
-			// (hidden) entry never stores the decision, so refreshing it would re-run
-			// UpdateTransmission every packet.
+			// The sender's editor flag is re-read every packet: vanilla copies it only when an entry
+			// starts or its radio changes. Only entries vanilla kept active this packet; a hidden
+			// entry gets the flag from vanilla on its next packet.
 			if (data && !data.m_bIsAdditional && data.m_bIsActive)
 				EC29_RefreshIncomingEntry(data, isSenderEditor);
 

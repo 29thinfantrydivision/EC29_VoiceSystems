@@ -71,10 +71,10 @@ modded class SCR_VoNComponent
 	//! Used to push the new mode into the VoN overlay so the WHISPER / YELLING label
 	//! refreshes mid-transmission instead of only on the next new transmission.
 	//!
-	//! On the SPEAKER'S OWN client it is also the safety net for the transmit tier: F3 applied
-	//! the tier locally before the request left, so this is normally a no-op, but a mode that
-	//! arrives any other way (a server-side set, a rejected request leaving the old value) lands
-	//! here and re-selects the tier to match.
+	//! On the SPEAKER'S OWN client it also re-selects the transmit tier, through
+	//! SCR_VONController.EC29_OnVoiceRangeReplicated: with no F3 choice pending, any arriving mode
+	//! re-selects the tier to match; with one pending, only the value that confirms it gets
+	//! through and older values are ignored.
 	protected void EC29_OnVoiceRangeReplicated()
 	{
 		if (EC29_Debug.VERBOSE)
