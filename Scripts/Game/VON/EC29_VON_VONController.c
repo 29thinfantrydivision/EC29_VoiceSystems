@@ -30,6 +30,16 @@ modded class SCR_VONController
     //! (Nathan, 2026-09-12: "for mid press keying I'm fine with keeping the first volume").
     protected int m_iEC29_PendingTier = -1;
 
+    //! The player's latest F3 choice until the server's replicated mode confirms it. -1 = none.
+    //! Made during a held push-to-talk it is NOT sent until key-up (m_bEC29_RequestSent false), so
+    //! the mode everyone else sees (labels, icons) never names a range the speaker is not
+    //! transmitting at. Kept after sending until confirmed, so the own icon and the next F3 step
+    //! never fall back to the old mode for a round trip, and an older value replicating late
+    //! cannot pull the tier back. Only input ever sends it - a replicated value is never sent
+    //! back, which is what keeps client and server from echoing each other.
+    protected int m_iEC29_PendingRequest = -1;
+    protected bool m_bEC29_RequestSent;
+
     //------------------------------------------------------------------------------------------------
     override protected void Init(IEntity owner)
     {
@@ -105,7 +115,12 @@ modded class SCR_VONController
             return;
         }
 
+        // The latest choice, sent or not, beats the replicated value until the server confirms it:
+        // F3 twice while holding a key steps twice, and so does F3 right after key-up.
         EC29_EVoiceRange current = stock.EC29_GetVoiceRange();
+        if (m_iEC29_PendingRequest >= 0)
+            current = m_iEC29_PendingRequest;
+
         EC29_EVoiceRange next;
         switch (current)
         {
@@ -115,9 +130,21 @@ modded class SCR_VONController
             default:                      next = EC29_EVoiceRange.NORMAL;  break;
         }
 
-        if (EC29_Debug.VERBOSE)
-            PrintFormat("[EC29-DBG][VONCtrl] Requesting voice range change: %1 -> %2", typename.EnumToString(EC29_EVoiceRange, current), typename.EnumToString(EC29_EVoiceRange, next));
-        stock.EC29_RequestSetVoiceRange(next);
+        // During a held transmission the tier waits for key-up (EC29_ApplyVoiceTier), so the
+        // replicated mode waits with it: the labels others see name the range they really hear.
+        m_iEC29_PendingRequest = next;
+        m_bEC29_RequestSent = !EC29_DefersTierSwap();
+        if (!m_bEC29_RequestSent)
+        {
+            if (EC29_Debug.VERBOSE)
+                PrintFormat("[EC29-DBG][VONCtrl] voice range %1 held until key-up", typename.EnumToString(EC29_EVoiceRange, next));
+        }
+        else
+        {
+            if (EC29_Debug.VERBOSE)
+                PrintFormat("[EC29-DBG][VONCtrl] Requesting voice range change: %1 -> %2", typename.EnumToString(EC29_EVoiceRange, current), typename.EnumToString(EC29_EVoiceRange, next));
+            stock.EC29_RequestSetVoiceRange(next);
+        }
 
         // THE TRANSMIT TIER SWITCHES HERE, LOCALLY, before the request has even reached the
         // server: the speaking range is a property of which component captures, decided on
@@ -191,11 +218,79 @@ modded class SCR_VONController
         super.SetVONComponent(EC29_ResolveTransmitTier(VONComp));
     }
 
+    //! True while a tier swap would cut a transmission, so it waits for key-up: any held
+    //! push-to-talk, including a radio keyed while direct-speech toggle is on (the swap would
+    //! deactivate the radio and lose the toggle - EC29_SelectVonComponent only re-arms a
+    //! DIRECT transmission). Direct toggle alone swaps immediately: it can stay on for minutes.
+    protected bool EC29_DefersTierSwap()
+    {
+        return m_bIsActive && (!m_bIsToggledDirect || m_eVONType != EVONTransmitType.DIRECT);
+    }
+
+    //! The local player's replicated mode arrived (EC29_VON_VoNComponent.c). An unconfirmed F3
+    //! choice is newer than anything the server can send back, so only the value that confirms it
+    //! gets through; an older one replicating late would pull the tier back.
+    //! A choice equal to the server's mode (three quick presses back to the start) never
+    //! replicates and so stays unconfirmed - harmless, because only this player's own requests
+    //! (F3 and EC29_ForceWhisper, which both record their value here) ever change that mode.
+    void EC29_OnVoiceRangeReplicated(EC29_EVoiceRange mode)
+    {
+        if (m_iEC29_PendingRequest >= 0)
+        {
+            if (!m_bEC29_RequestSent || mode != m_iEC29_PendingRequest)
+                return;
+
+            EC29_ClearVoiceChoice();
+        }
+
+        EC29_ApplyVoiceTier(mode);
+    }
+
+    //! The F3 choice the server has not confirmed yet, or -1. The speaker's own HUD icon shows it,
+    //! so F3 visibly answers while the replicated mode waits for key-up or for the round trip.
+    int EC29_GetUnconfirmedVoiceChoice()
+    {
+        return m_iEC29_PendingRequest;
+    }
+
+    //! The choice already sent but not yet confirmed, or -1. The tier switched when it was sent, so
+    //! the own overlay label names it rather than the replicated mode a round trip behind.
+    int EC29_GetSentVoiceChoice()
+    {
+        if (!m_bEC29_RequestSent)
+            return -1;
+
+        return m_iEC29_PendingRequest;
+    }
+
+    //! Drops the F3 choice, sent or not.
+    protected void EC29_ClearVoiceChoice()
+    {
+        m_iEC29_PendingRequest = -1;
+        m_bEC29_RequestSent = false;
+    }
+
+    //! True when the voice comes from the controlled character - one of its tiers, or its stock
+    //! component on a character without tiers - and not from an editor camera or a spectator ear.
+    //! Settles the moment the transmit component is swapped; the editor's opened state only does
+    //! after its open/close transition and a server round trip.
+    bool EC29_IsTransmittingFromBody()
+    {
+        if (!m_VONComp)
+            return false;
+
+        if (EC29_VoiceTiers.IsTier(m_VONComp))
+            return true;
+
+        PlayerController pc = GetGame().GetPlayerController();
+        return pc && m_VONComp == SCR_VoNComponent.EC29_GetVoNForPlayer(pc.GetPlayerId());
+    }
+
     //! Re-points transmission at the tier for a mode. Immediate when nothing is keyed, or when
     //! direct-speech TOGGLE is on (EC29_SelectVonComponent stops the toggle's capture, swaps, and
     //! re-arms it - a gap of one call, and the toggle can stay on for minutes so waiting is not an
-    //! option). Deferred to key-up during a HELD transmission of any kind, so the range a
-    //! sentence started with is the range it ends with.
+    //! option). Deferred to key-up during a HELD transmission of any kind (EC29_DefersTierSwap),
+    //! so the range a sentence started with is the range it ends with.
     void EC29_ApplyVoiceTier(EC29_EVoiceRange mode)
     {
         if (EC29_SpectatorVonService.EC29_ShouldBlockVanillaVonActions())
@@ -203,7 +298,9 @@ modded class SCR_VONController
 
         // An open editor owns the transmit component (vanilla OnControlledEntityChanged skips the
         // same swap); closing it goes through SetVONComponent, which resolves the tier then.
-        if (m_VONComp && m_VONComp.IsLocalActiveEditor())
+        // IsLocalActiveEditor alone misses the window between the editor taking the component and
+        // the server confirming the open: a swap there would take the voice back to the body.
+        if (m_VONComp && (m_VONComp.IsLocalActiveEditor() || !EC29_IsTransmittingFromBody()))
             return;
 
         mode = EC29_EffectiveVoiceMode(mode);
@@ -216,7 +313,7 @@ modded class SCR_VONController
         if (!tier)
             return;
 
-        if (m_bIsActive && !m_bIsToggledDirect)
+        if (EC29_DefersTierSwap())
         {
             m_iEC29_PendingTier = mode;
             if (EC29_Debug.VERBOSE)
@@ -235,8 +332,39 @@ modded class SCR_VONController
     //! ended. Runs after vanilla's deactivation so m_bIsActive is already down - unless the direct
     //! toggle re-armed capture inside super, in which case the swap happens through the toggle
     //! path (EC29_SelectVonComponent re-arms it).
+    //! The held F3 choice goes to the server first, whether or not a tier swap is waiting (an
+    //! open editor or a character without tiers defers no swap but still holds the choice). It
+    //! stays as the unconfirmed choice until the server's mode matches it.
+    //! Nothing happens while a transmission is still held: vanilla ignores a DeactivateVON of the
+    //! wrong type (releasing direct while a radio stays keyed), and this runs after it anyway.
     protected void EC29_ApplyPendingTier()
     {
+        if (EC29_DefersTierSwap())
+            return;
+
+        if (m_iEC29_PendingRequest >= 0 && !m_bEC29_RequestSent)
+        {
+            // Copied first: on a listen-server host the request runs the server handler, and with
+            // it the confirmation that clears the choice, before this call returns.
+            EC29_EVoiceRange request = m_iEC29_PendingRequest;
+            m_bEC29_RequestSent = true;
+
+            SCR_VoNComponent stock = EC29_LocalStockVoN();
+            if (stock)
+                stock.EC29_RequestSetVoiceRange(request);
+
+            // Same reason as the F3 handler: the authority may not fire its own RplProp callback.
+            SCR_VonDisplay display = GetDisplay();
+            if (display)
+                display.EC29_ForceRefreshAllTransmissions();
+
+            // No swap was deferred when F3 came with the editor open; if the voice is back on the
+            // body by now, its tier must follow the mode just sent. A dedicated client would get
+            // this from the confirming callback, a listen-server host never does.
+            if (m_iEC29_PendingTier < 0)
+                EC29_ApplyVoiceTier(request);
+        }
+
         if (m_iEC29_PendingTier < 0)
             return;
 
@@ -256,6 +384,7 @@ modded class SCR_VONController
     override protected void OnControlledEntityChanged(IEntity from, IEntity to)
     {
         m_iEC29_PendingTier = -1;
+        EC29_ClearVoiceChoice();
         super.OnControlledEntityChanged(from, to);
 
         SCR_VoNComponent stock = EC29_VoiceTiers.StockVoN(to);
@@ -269,6 +398,16 @@ modded class SCR_VONController
     //! incapacitated. No restore on waking. Docs/DirectSpeechTiers.md has the behaviour.
     override protected void OnLifeStateChanged(ECharacterLifeState previousLifeState, ECharacterLifeState newLifeState)
     {
+        // Before super: vanilla deactivates a keyed radio in there, and that key-up would apply a
+        // held F3 choice and its tier (EC29_ApplyPendingTier) to a player going down - a louder
+        // mode replicated just ahead of the forced whisper, or, where unconscious players are
+        // muted, a tier that nothing restores on waking.
+        if (newLifeState != ECharacterLifeState.ALIVE)
+        {
+            EC29_ClearVoiceChoice();
+            m_iEC29_PendingTier = -1;
+        }
+
         super.OnLifeStateChanged(previousLifeState, newLifeState);
 
         // Muted (setting off) or not incapacitated: vanilla's handling stands.
@@ -288,10 +427,12 @@ modded class SCR_VONController
     //! The mode a transmit tier is picked for: whisper while unconscious, whatever was asked
     //! otherwise. Applied at both tier choke points, so a stale replicated mode (the server
     //! round trip after EC29_ForceWhisper) can never put an unconscious player back on a louder
-    //! tier.
+    //! tier. Only where unconscious players may talk (vanilla's m_bIsUnconscious is false then):
+    //! where they are muted no whisper is ever replicated, so a pinned tier would outlive the
+    //! faint and disagree with the mode everyone sees.
     protected EC29_EVoiceRange EC29_EffectiveVoiceMode(EC29_EVoiceRange mode)
     {
-        if (EC29_IsIncapacitatedVoice())
+        if (EC29_IsIncapacitatedVoice() && !m_bIsUnconscious)
             return EC29_EVoiceRange.WHISPER;
 
         return mode;
@@ -302,6 +443,7 @@ modded class SCR_VONController
     protected void EC29_ForceWhisper()
     {
         m_iEC29_PendingTier = -1;
+        EC29_ClearVoiceChoice();
 
         if (m_bIsToggledDirect)
             SetVONProximityToggle(false);
@@ -311,9 +453,16 @@ modded class SCR_VONController
 
         // Sent even when the local mode already reads whisper: an F3 request may still be in
         // flight, and the server ignores an unchanged value.
+        // Recorded as the unconfirmed choice, so the own icon reads whisper at once and a louder
+        // value from an earlier F3, replicating late, is ignored rather than shown. Recorded
+        // BEFORE sending: on a listen-server host the confirmation runs inside the request.
         SCR_VoNComponent stock = EC29_LocalStockVoN();
         if (stock)
+        {
+            m_iEC29_PendingRequest = EC29_EVoiceRange.WHISPER;
+            m_bEC29_RequestSent = true;
             stock.EC29_RequestSetVoiceRange(EC29_EVoiceRange.WHISPER);
+        }
 
         EC29_ApplyVoiceTier(EC29_EVoiceRange.WHISPER);
 

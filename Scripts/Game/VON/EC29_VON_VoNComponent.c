@@ -91,7 +91,7 @@ modded class SCR_VoNComponent
 		{
 			SCR_VONController ctl = SCR_VONController.Cast(pc.FindComponent(SCR_VONController));
 			if (ctl)
-				ctl.EC29_ApplyVoiceTier(m_eEC29VoiceRange);
+				ctl.EC29_OnVoiceRangeReplicated(m_eEC29VoiceRange);
 		}
 
 		SCR_VonDisplay display = GetDisplay();
@@ -129,6 +129,11 @@ modded class SCR_VoNComponent
 			PrintFormat("[EC29-DBG][VoN] SERVER accepted voice range %1 -> replicating to clients", typename.EnumToString(EC29_EVoiceRange, range));
 		m_eEC29VoiceRange = range;
 		Replication.BumpMe();
+
+		// The authority gets no RplProp callback for its own write: a listen-server host's
+		// overlay and own tier would never hear of the change. A dedicated server has no local
+		// player controller, so the handler returns at once there.
+		EC29_OnVoiceRangeReplicated();
 	}
 
 	//------------------------------------------------------------------------------------------------

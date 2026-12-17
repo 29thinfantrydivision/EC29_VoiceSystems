@@ -34,6 +34,7 @@ class EC29_VoiceRangeDisplay : SCR_InfoDisplay
 	protected int m_iLastRange = -1;
 	protected float m_fVisibleAccumMs;
 	protected bool m_bIsFadingIn;
+	protected SCR_VONController m_EC29_VonController;
 
 	//------------------------------------------------------------------------------------------------
 	override void OnStartDraw(IEntity owner)
@@ -106,6 +107,16 @@ class EC29_VoiceRangeDisplay : SCR_InfoDisplay
 			return;
 
 		int range = (int)vonComp.EC29_GetVoiceRange();
+
+		// An F3 choice the server has not confirmed yet (SCR_VONController) is what the player
+		// picked; show it now, although during a held key others keep hearing - and seeing - the
+		// old range until the key is released.
+		if (!m_EC29_VonController)
+			m_EC29_VonController = SCR_VONController.Cast(pc.FindComponent(SCR_VONController));
+
+		if (m_EC29_VonController && m_EC29_VonController.EC29_GetUnconfirmedVoiceChoice() >= 0)
+			range = m_EC29_VonController.EC29_GetUnconfirmedVoiceChoice();
+
 		bool changed = range != m_iLastRange;
 
 		if (changed)

@@ -16,6 +16,45 @@ modded class SCR_VonDisplay
 	protected bool m_bEC29_StockShowEnemyNames;
 	protected bool m_bEC29_StockEnemyNamesCaptured;
 
+	//! Whether the own voice came from the body at the last capture - see OnCapture.
+	protected bool m_bEC29_OwnVoiceFromBody;
+
+	//------------------------------------------------------------------------------------------------
+	//! The own outgoing label shows only while the voice comes from the body (EC29_IsOwnVoiceFromBody).
+	//! Vanilla re-updates the outgoing entry only on activation, device or frequency change, so a
+	//! switch to or from the editor camera mid-entry is caught here, on the next captured packet.
+	override event void OnCapture(BaseTransceiver transmitter)
+	{
+		bool fromBody = EC29_IsOwnVoiceFromBody();
+		if (fromBody != m_bEC29_OwnVoiceFromBody)
+		{
+			m_bEC29_OwnVoiceFromBody = fromBody;
+			if (m_OutTransmission)
+				m_OutTransmission.m_bForceUpdate = true;
+		}
+
+		super.OnCapture(transmitter);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! True when the own voice comes from the controlled character, not from an editor camera or a
+	//! spectator ear: only then does the own voice level name a range anyone hears.
+	protected bool EC29_IsOwnVoiceFromBody()
+	{
+		return m_VONController && m_VONController.EC29_IsTransmittingFromBody();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! The mode the own labels name: a choice already sent to the server (the tier switched with it)
+	//! until its replicated confirmation arrives, otherwise the replicated mode.
+	protected EC29_EVoiceRange EC29_OwnLabelMode(notnull SCR_VoNComponent ownVon)
+	{
+		if (m_VONController && m_VONController.EC29_GetSentVoiceChoice() >= 0)
+			return m_VONController.EC29_GetSentVoiceChoice();
+
+		return ownVon.EC29_GetVoiceRange();
+	}
+
 	//------------------------------------------------------------------------------------------------
 	//------------------------------------------------------------------------------------------------
 	//! Mark every active transmission for re-update so UpdateTransmission re-runs and
@@ -89,6 +128,14 @@ modded class SCR_VonDisplay
 		if (m_aTransmissionMap)
 		{
 			TransmissionData data = m_aTransmissionMap.Get(playerId);
+
+			// Labels are re-decided every packet, because what they depend on moves mid-entry without
+			// vanilla refreshing anything. Only entries vanilla kept active this packet: a filtered
+			// (hidden) entry never stores the decision, so refreshing it would re-run
+			// UpdateTransmission every packet.
+			if (data && !data.m_bIsAdditional && data.m_bIsActive)
+				EC29_RefreshIncomingEntry(data, isSenderEditor);
+
 			if (data && data.m_bForceUpdate)
 			{
 				// Mirror vanilla OnReceive: a transmission UpdateTransmission filters out
@@ -161,6 +208,21 @@ modded class SCR_VonDisplay
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Asks for a re-update of an incoming entry when its voice-level label should change.
+	//! \param isSenderEditor this packet's flag; vanilla refreshes the entry's copy only when the entry
+	//!                       starts or its radio / frequency changes, and a Game Master moving between
+	//!                       body and editor changes neither - their label would follow the wrong
+	//!                       voice until the entry faded.
+	protected void EC29_RefreshIncomingEntry(TransmissionData data, bool isSenderEditor)
+	{
+		if (data.m_bIsSenderEditor != isSenderEditor)
+		{
+			data.m_bIsSenderEditor = isSenderEditor;
+			data.m_bForceUpdate = true;
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! Show the speaker's voice mode in the channel slot for direct (proximity) transmissions.
 	//! All three levels are tagged, NORMAL included.
 	//! \param IsReceiving true for incoming - resolve speaker via data.m_iPlayerID;
@@ -169,6 +231,20 @@ modded class SCR_VonDisplay
 	{
 		if (!data || !data.m_Widgets || !data.m_Widgets.m_wChannelText || !data.m_Widgets.m_wChannelFrame)
 			return;
+
+		// A voice from the editor camera (a Game Master, or a spectator) is on no tier: the body's
+		// mode would name a range nobody hears it at. Covers the speaker's own entry and listeners'.
+		bool fromEditor;
+		if (IsReceiving)
+			fromEditor = data.m_bIsSenderEditor;
+		else
+			fromEditor = !EC29_IsOwnVoiceFromBody();
+
+		if (fromEditor)
+		{
+			data.m_Widgets.m_wChannelFrame.SetVisible(false);
+			return;
+		}
 
 		SCR_VoNComponent senderVon;
 		if (IsReceiving)
@@ -189,7 +265,12 @@ modded class SCR_VonDisplay
 			return;
 		}
 
-		EC29_EVoiceRange mode = senderVon.EC29_GetVoiceRange();
+		EC29_EVoiceRange mode;
+		if (IsReceiving)
+			mode = senderVon.EC29_GetVoiceRange();
+		else
+			mode = EC29_OwnLabelMode(senderVon);
+
 		string label;
 		switch (mode)
 		{
@@ -219,6 +300,11 @@ modded class SCR_VonDisplay
 		if (!data || !data.m_Widgets || !data.m_Widgets.m_wChannelText || !data.m_Widgets.m_wChannelFrame)
 			return;
 
+		// Talking from the editor camera: no tier, so the body's mode would lie. Vanilla's own
+		// channel text stays.
+		if (!EC29_IsOwnVoiceFromBody())
+			return;
+
 		PlayerController localPc = GetGame().GetPlayerController();
 		if (!localPc)
 			return;
@@ -229,7 +315,7 @@ modded class SCR_VonDisplay
 			return;
 
 		string label;
-		switch (senderVon.EC29_GetVoiceRange())
+		switch (EC29_OwnLabelMode(senderVon))
 		{
 			case EC29_EVoiceRange.WHISPER: label = "#EC29-VON_Mode_Whisper"; break;
 			case EC29_EVoiceRange.NORMAL:  label = "#EC29-VON_Mode_Normal"; break;
