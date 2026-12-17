@@ -16,6 +16,11 @@ modded class SCR_EditorManagerEntity
 	//! EC29_OnOpenedOwner / EC29_OnClosedOwner are registered (owner only, once - see Open).
 	protected bool m_bEC29_OwnerEventsHooked;
 
+	//! How long a local open may stay unanswered before EC29_OnOpenTimeout gives up on it. Far
+	//! beyond a round trip: the server either opens the editor or never answers (it ignores an
+	//! open for an editor it already reads open, and refuses one it may not open).
+	protected static const int EC29_OPEN_PENDING_TIMEOUT_MS = 10000;
+
 	//------------------------------------------------------------------------------------------------
 	bool EC29_IsSpectatorVoice()
 	{
@@ -59,14 +64,14 @@ modded class SCR_EditorManagerEntity
 			if (vonController && editorVon)
 			{
 				EC29_HookOwnerEvents();
-				m_bEC29_LocalOpenPending = true;
+				EC29_SetLocalOpenPending(true);
 			}
 		}
 
 		super.Open(showErrorNotification);
 
 		if (vonController && editorVon && !vonController.EC29_IsVoiceOn(editorVon))
-			m_bEC29_LocalOpenPending = false;
+			EC29_SetLocalOpenPending(false);
 
 		if (!IsOpened() || EC29_RadioState.GetInstance().SpectatorVon().IsSpectating())
 			return;
@@ -109,9 +114,52 @@ modded class SCR_EditorManagerEntity
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Marks or clears a local open in flight. Marking arms EC29_OnOpenTimeout, so an open the
+	//! server never answers cannot keep the flag - and the voice on the editor - for good.
+	protected void EC29_SetLocalOpenPending(bool pending)
+	{
+		m_bEC29_LocalOpenPending = pending;
+		GetGame().GetCallqueue().Remove(EC29_OnOpenTimeout);
+		if (pending)
+			GetGame().GetCallqueue().CallLater(EC29_OnOpenTimeout, EC29_OPEN_PENDING_TIMEOUT_MS, false);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! The server never answered a local open: the editor stays closed with the voice still on its
+	//! component (vanilla Open moves it before asking). Gives it back. An operation still running
+	//! may yet open the editor, so that waits for another round.
+	protected void EC29_OnOpenTimeout()
+	{
+		if (!m_bEC29_LocalOpenPending || GetInstance() != this)
+			return;
+
+		if (IsInTransition())
+		{
+			GetGame().GetCallqueue().CallLater(EC29_OnOpenTimeout, EC29_OPEN_PENDING_TIMEOUT_MS, false);
+			return;
+		}
+
+		m_bEC29_LocalOpenPending = false;
+		if (EC29_IsOpenedState())
+			return;
+
+		SCR_VoNComponent editorVon = SCR_VoNComponent.Cast(FindComponent(SCR_VoNComponent));
+		SCR_VONController vonController = EC29_LocalVonController();
+		if (editorVon && vonController)
+			vonController.EC29_ReturnVoiceFromEditor(editorVon);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	void ~SCR_EditorManagerEntity()
+	{
+		if (GetGame())
+			GetGame().GetCallqueue().Remove(EC29_OnOpenTimeout);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected void EC29_OnOpenedOwner()
 	{
-		m_bEC29_LocalOpenPending = false;
+		EC29_SetLocalOpenPending(false);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -130,7 +178,7 @@ modded class SCR_EditorManagerEntity
 
 		if (EC29_IsOpenedState())
 		{
-			m_bEC29_LocalOpenPending = false;
+			EC29_SetLocalOpenPending(false);
 			return;
 		}
 
