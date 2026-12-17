@@ -8,6 +8,14 @@ modded class SCR_EditorManagerEntity
 	[RplProp()]
 	protected bool m_bEC29_SpectatorVoice;
 
+	//! This client's own Open() has moved the voice onto this manager's component and the open has
+	//! not finished yet (EC29_OnOpenedOwner clears it). EC29_OnClosedOwner leaves the voice alone
+	//! meanwhile: a close finishing then belongs to an earlier close, not to this open.
+	protected bool m_bEC29_LocalOpenPending;
+
+	//! EC29_OnOpenedOwner / EC29_OnClosedOwner are registered (owner only, once - see Open).
+	protected bool m_bEC29_OwnerEventsHooked;
+
 	//------------------------------------------------------------------------------------------------
 	bool EC29_IsSpectatorVoice()
 	{
@@ -33,9 +41,32 @@ modded class SCR_EditorManagerEntity
 	//!
 	//! The mute stays as a second line, for the case where a park was missed. It is receive-side and
 	//! restored on Close. Skipped while this player is spectating - the service owns that state then.
+	//!
+	//! On the owner, an open that vanilla goes through with (same checks: not opened, CanOpen) also
+	//! hooks the owner events and marks the open pending (m_bEC29_LocalOpenPending). Open is the
+	//! only place vanilla puts the voice on the editor's component, so hooking here covers every
+	//! case where there is a voice to give back. Marked BEFORE super: re-opening while a close is
+	//! still running makes vanilla finish that close - and invoke its OnClosed - inside Open, after
+	//! the voice has already moved. Unmarked afterwards if the voice did not move after all.
 	override void Open(bool showErrorNotification = true)
 	{
+		SCR_VONController vonController;
+		SCR_VoNComponent editorVon;
+		if (GetInstance() == this && !EC29_IsOpenedState() && CanOpen())
+		{
+			vonController = EC29_LocalVonController();
+			editorVon = SCR_VoNComponent.Cast(FindComponent(SCR_VoNComponent));
+			if (vonController && editorVon)
+			{
+				EC29_HookOwnerEvents();
+				m_bEC29_LocalOpenPending = true;
+			}
+		}
+
 		super.Open(showErrorNotification);
+
+		if (vonController && editorVon && !vonController.EC29_IsVoiceOn(editorVon))
+			m_bEC29_LocalOpenPending = false;
 
 		if (!IsOpened() || EC29_RadioState.GetInstance().SpectatorVon().IsSpectating())
 			return;
@@ -51,6 +82,75 @@ modded class SCR_EditorManagerEntity
 
 		if (wasOpened && !IsOpened() && !EC29_RadioState.GetInstance().SpectatorVon().IsSpectating())
 			EC29_SetSpectatorNetMuted(false);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Not in EOnInit: nothing enables the INIT event for this entity. The invokers live on this
+	//! entity, so nothing has to be removed later.
+	protected void EC29_HookOwnerEvents()
+	{
+		if (m_bEC29_OwnerEventsHooked)
+			return;
+
+		m_bEC29_OwnerEventsHooked = true;
+		GetOnOpened().Insert(EC29_OnOpenedOwner);
+		GetOnClosed().Insert(EC29_OnClosedOwner);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Vanilla's own opened flag, which Open and Toggle check. IsOpened reports the target state
+	//! while a transition runs, and the flag itself is private.
+	protected bool EC29_IsOpenedState()
+	{
+		if (IsInTransition())
+			return !IsOpened();
+
+		return IsOpened();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void EC29_OnOpenedOwner()
+	{
+		m_bEC29_LocalOpenPending = false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Close() hands the voice back to the character only on the machine that runs it. When the
+	//! SERVER closes this editor (a Game Master taking control of an AI, the last mode removed),
+	//! this client only gets the close itself, and vanilla's possession handler skips its own
+	//! hand-back while the editor still reads opened - the voice would stay on this manager's
+	//! component for good. Runs when the close has finished on this client, however it started.
+	//! An open arriving from the server while a close still runs makes vanilla finish that close
+	//! (this call, with the opened flag already set) and then close again: the pending open is
+	//! over, and the hand-back is left to the close that follows.
+	protected void EC29_OnClosedOwner()
+	{
+		if (GetInstance() != this)
+			return;
+
+		if (EC29_IsOpenedState())
+		{
+			m_bEC29_LocalOpenPending = false;
+			return;
+		}
+
+		if (m_bEC29_LocalOpenPending)
+			return;
+
+		SCR_VoNComponent editorVon = SCR_VoNComponent.Cast(FindComponent(SCR_VoNComponent));
+		SCR_VONController vonController = EC29_LocalVonController();
+		if (editorVon && vonController)
+			vonController.EC29_ReturnVoiceFromEditor(editorVon);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected SCR_VONController EC29_LocalVonController()
+	{
+		PlayerController pc = GetGame().GetPlayerController();
+		if (!pc)
+			return null;
+
+		return SCR_VONController.Cast(pc.FindComponent(SCR_VONController));
 	}
 
 	//------------------------------------------------------------------------------------------------

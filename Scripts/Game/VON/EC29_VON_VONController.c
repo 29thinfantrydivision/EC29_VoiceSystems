@@ -40,6 +40,11 @@ modded class SCR_VONController
     protected int m_iEC29_PendingRequest = -1;
     protected bool m_bEC29_RequestSent;
 
+    //! The last mode sent to the server until a replicated value matches it, or -1. Kept apart from
+    //! the choice above: a newer choice held until key-up must not hide what was already sent, which
+    //! is what the transmit tier switched to (EC29_GetSentVoiceChoice).
+    protected int m_iEC29_SentRequest = -1;
+
     //------------------------------------------------------------------------------------------------
     override protected void Init(IEntity owner)
     {
@@ -143,7 +148,7 @@ modded class SCR_VONController
         {
             if (EC29_Debug.VERBOSE)
                 PrintFormat("[EC29-DBG][VONCtrl] Requesting voice range change: %1 -> %2", typename.EnumToString(EC29_EVoiceRange, current), typename.EnumToString(EC29_EVoiceRange, next));
-            stock.EC29_RequestSetVoiceRange(next);
+            EC29_SendVoiceRange(stock, next);
         }
 
         // THE TRANSMIT TIER SWITCHES HERE, LOCALLY, before the request has even reached the
@@ -199,7 +204,13 @@ modded class SCR_VONController
         if (!ChimeraCharacter.Cast(owner) || EC29_VoiceTiers.StockVoN(owner) != comp)
             return comp;
 
-        SCR_VoNComponent tier = EC29_VoiceTiers.FindTier(owner, EC29_EffectiveVoiceMode(comp.EC29_GetVoiceRange()));
+        // A mode already sent beats the replicated one a round trip behind: the editor closing (or
+        // any other re-selection) between an F3 and its confirmation must not pick the old range.
+        EC29_EVoiceRange mode = comp.EC29_GetVoiceRange();
+        if (EC29_GetSentVoiceChoice() >= 0)
+            mode = EC29_GetSentVoiceChoice();
+
+        SCR_VoNComponent tier = EC29_VoiceTiers.FindTier(owner, EC29_EffectiveVoiceMode(mode));
         if (!tier)
         {
             // A character prefab outside EC29's Character_Base override: no tiers, so the stock
@@ -230,11 +241,15 @@ modded class SCR_VONController
     //! The local player's replicated mode arrived (EC29_VON_VoNComponent.c). An unconfirmed F3
     //! choice is newer than anything the server can send back, so only the value that confirms it
     //! gets through; an older one replicating late would pull the tier back.
-    //! A choice equal to the server's mode (three quick presses back to the start) never
-    //! replicates and so stays unconfirmed - harmless, because only this player's own requests
-    //! (F3 and EC29_ForceWhisper, which both record their value here) ever change that mode.
+    //! A sent value can go unconfirmed: the server ignores a mode it already has, and changes close
+    //! together can reach this client merged into one. Harmless, because only this player's own
+    //! requests (F3 and EC29_ForceWhisper, which both record their value here) ever change that
+    //! mode, so the server always ends on the last value sent.
     void EC29_OnVoiceRangeReplicated(EC29_EVoiceRange mode)
     {
+        if (mode == m_iEC29_SentRequest)
+            m_iEC29_SentRequest = -1;
+
         if (m_iEC29_PendingRequest >= 0)
         {
             if (!m_bEC29_RequestSent || mode != m_iEC29_PendingRequest)
@@ -253,14 +268,21 @@ modded class SCR_VONController
         return m_iEC29_PendingRequest;
     }
 
-    //! The choice already sent but not yet confirmed, or -1. The tier switched when it was sent, so
-    //! the own overlay label names it rather than the replicated mode a round trip behind.
+    //! The last mode sent but not yet confirmed, or -1. The tier switched when it was sent, so the
+    //! own overlay label and any re-selection of the tier name it rather than the replicated mode a
+    //! round trip behind - also while a newer choice waits for key-up.
     int EC29_GetSentVoiceChoice()
     {
-        if (!m_bEC29_RequestSent)
-            return -1;
+        return m_iEC29_SentRequest;
+    }
 
-        return m_iEC29_PendingRequest;
+    //! Sends a mode to the server and records it as sent. Recorded BEFORE sending: on a
+    //! listen-server host the request runs the server handler, and the confirmation with it,
+    //! before this returns.
+    protected void EC29_SendVoiceRange(notnull SCR_VoNComponent stock, EC29_EVoiceRange mode)
+    {
+        m_iEC29_SentRequest = mode;
+        stock.EC29_RequestSetVoiceRange(mode);
     }
 
     //! Drops the F3 choice, sent or not.
@@ -268,6 +290,31 @@ modded class SCR_VONController
     {
         m_iEC29_PendingRequest = -1;
         m_bEC29_RequestSent = false;
+        m_iEC29_SentRequest = -1;
+    }
+
+    //! True when the controller transmits through this component.
+    bool EC29_IsVoiceOn(SCR_VoNComponent comp)
+    {
+        return comp && m_VONComp == comp;
+    }
+
+    //! Moves the voice back to the controlled character when it is still on the editor's component
+    //! after the editor finished closing (EC29_EditorManagerEntity.EC29_OnClosedOwner). A no-op
+    //! after a close this client ran itself, which already handed it back.
+    void EC29_ReturnVoiceFromEditor(notnull SCR_VoNComponent editorVon)
+    {
+        if (m_VONComp != editorVon || EC29_SpectatorVonService.EC29_ShouldBlockVanillaVonActions())
+            return;
+
+        SCR_VoNComponent stock = EC29_LocalStockVoN();
+        if (!stock)
+            return;
+
+        if (!EC29_SelectVonComponent(stock))
+            PrintFormat("[EC29_VON] voice did not return from the closed editor - vanilla's protected VON members changed?", level: LogLevel.WARNING);
+        else if (EC29_Debug.VERBOSE)
+            PrintFormat("[EC29-DBG][VONCtrl] editor closed by the server - voice back on %1", m_VONComp.Type());
     }
 
     //! True when the voice comes from the controlled character - one of its tiers, or its stock
@@ -353,16 +400,18 @@ modded class SCR_VONController
 
             SCR_VoNComponent stock = EC29_LocalStockVoN();
             if (stock)
-                stock.EC29_RequestSetVoiceRange(request);
+                EC29_SendVoiceRange(stock, request);
 
             // Same reason as the F3 handler: the authority may not fire its own RplProp callback.
             SCR_VonDisplay display = GetDisplay();
             if (display)
                 display.EC29_ForceRefreshAllTransmissions();
 
-            // No swap was deferred when F3 came with the editor open; if the voice is back on the
-            // body by now, its tier must follow the mode just sent. A dedicated client would get
-            // this from the confirming callback, a listen-server host never does.
+            // No swap was deferred (F3 came with the editor open, or the character has no tiers):
+            // if the voice is back on the body by now, its tier follows the mode just sent, at once
+            // rather than a round trip later, and also when the server already had that mode and so
+            // never confirms it. On a listen-server host the confirmation inside the request has
+            // usually done it already; EC29_SelectVonComponent then returns without a change.
             if (m_iEC29_PendingTier < 0)
                 EC29_ApplyVoiceTier(request);
         }
@@ -463,7 +512,7 @@ modded class SCR_VONController
         {
             m_iEC29_PendingRequest = EC29_EVoiceRange.WHISPER;
             m_bEC29_RequestSent = true;
-            stock.EC29_RequestSetVoiceRange(EC29_EVoiceRange.WHISPER);
+            EC29_SendVoiceRange(stock, EC29_EVoiceRange.WHISPER);
         }
 
         EC29_ApplyVoiceTier(EC29_EVoiceRange.WHISPER);
@@ -759,7 +808,8 @@ modded class SCR_VONController
     //! true.
     bool EC29_SelectVonComponent(SCR_VoNComponent comp)
     {
-        comp = EC29_ResolveTransmitTier(comp);
+        SCR_VoNComponent requested = comp;
+        comp = EC29_ResolveTransmitTier(requested);
         if (!comp)
             return false;
 
@@ -774,7 +824,15 @@ modded class SCR_VONController
         m_bIsToggledDirect = false;
 
         if (m_bIsActive)
+        {
             DeactivateVON(m_eVONType);
+
+            // The key-up can send a held F3 choice (EC29_ApplyPendingTier), which changes the tier a
+            // stock component resolves to.
+            comp = EC29_ResolveTransmitTier(requested);
+            if (!comp)
+                return false;
+        }
 
         SetVONComponent(comp);
 
